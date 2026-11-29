@@ -35,7 +35,7 @@ android {
   }
 }
 ```
-`versionName` = `APP_VERSION` из `src/version.ts` (**1.3.23**), `versionCode` увеличивать на 1 при каждом релизе (сейчас 24).
+`versionName` = `APP_VERSION` из `src/version.ts` (**1.3.24**), `versionCode` увеличивать на 1 при каждом релизе (сейчас 25).
 
 ## 3. Сборка
 ```

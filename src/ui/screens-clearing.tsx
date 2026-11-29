@@ -1,6 +1,5 @@
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { findCycles } from "@/protocol/clearing";
 import type { ClearingCycle } from "@/protocol/types";
 import { useApp } from "./store";
 import { Panel } from "./screens-helpers";
@@ -9,11 +8,14 @@ import { usePartyName, useT } from "./screens-hooks";
 export function ClearingScreen() {
   const tr = useT();
   const entries = useApp((s) => s.entries);
+  const history = useApp((s) => s.history);
+  const listCycles = useApp((s) => s.cycles);
   const run = useApp((s) => s.runClearing);
   const last = useApp((s) => s.lastClearing);
   const setError = useApp((s) => s.setError);
+  const locked = useApp((s) => Boolean(s.identity?.locked));
   const nameOf = usePartyName();
-  const cycles = useMemo(() => findCycles(entries), [entries]);
+  const cycles = useMemo(() => listCycles(), [listCycles, entries, history]);
   const [picked, setPicked] = useState<ClearingCycle | null>(null);
   return (
     <div className="flex flex-col gap-4">
@@ -39,13 +41,21 @@ export function ClearingScreen() {
           </li>
         ))}
       </ul>
-      {picked && (
+      {locked && <p className="text-sm text-muted">{tr("sessionLocked")}</p>}
+      {picked && !locked && (
         <Button
-          onClick={() =>
-            void run(picked)
+          onClick={() => {
+            const key = picked.nodes.join(">");
+            const current = useApp.getState().cycles().find((c) => c.nodes.join(">") === key);
+            if (!current || current.residual !== picked.residual) {
+              setPicked(null);
+              setError(tr("staleCycle"));
+              return;
+            }
+            void run(current)
               .then(() => setPicked(null))
-              .catch((err: unknown) => setError(err instanceof Error ? err.message : "Клиринг отклонён"))
-          }
+              .catch((err: unknown) => setError(err instanceof Error ? err.message : "Клиринг отклонён"));
+          }}
         >
           {tr("confirmClear")} · {picked.residual}
         </Button>
