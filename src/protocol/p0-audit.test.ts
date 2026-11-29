@@ -7,7 +7,7 @@ import { sign } from "../crypto/signature.ts";
 import { exportHistoryJson, importHistoryJson } from "../storage/history-db.ts";
 import { createSignedM1, signM2, verifyAct } from "./act.ts";
 import { deriveState } from "./derive.ts";
-import { appendAct, appendClearing, appendM2, acceptEvent, findCycles, historyFromActs, stateOf } from "./history.ts";
+import { appendAct, appendClearing, appendM2, acceptEvent, clearingDeltas, findCycles, historyFromActs, stateOf } from "./history.ts";
 import { decodeQrMessage, encodeQrMessage } from "./qr-messages.ts";
 import { hashActBody } from "./serialization.ts";
 import { ProtocolError, type Act, type History } from "./types.ts";
@@ -275,6 +275,43 @@ describe("P0 protocol audit", () => {
     parsed.proto = "normal-project";
     parsed.events.push({ kind: "payment", amount: 1 });
     assert.throws(() => importHistoryJson(JSON.stringify(parsed)), (err: unknown) => err instanceof ProtocolError && err.code === "IMPORT");
+  });
+
+  it("reduces overlapping cycles without a negative remainder or a second spend", () => {
+    const a = agent();
+    const b = agent();
+    const c = agent();
+    const d = agent();
+    let history: History = [];
+    history = appendAct(history, finalAct(a, b, 15)).history;
+    history = appendAct(history, finalAct(b, c, 10)).history;
+    history = appendAct(history, finalAct(c, a, 10)).history;
+    history = appendAct(history, finalAct(b, d, 12)).history;
+    history = appendAct(history, finalAct(d, a, 12)).history;
+    const beforeNet = nets(history);
+    const listed = findCycles(history);
+    assert.ok(listed.length >= 2);
+    const first = listed[0]!;
+    const applied = appendClearing(history, first, { nonce: randomBytes(16), appliedAt: 1 });
+    const deltas = clearingDeltas(stateOf(history), applied.state);
+    assert.ok(deltas.length > 0);
+    assert.ok(deltas.every((row) => row.after >= 0 && row.after < row.before));
+    assert.equal(nets(applied.history), beforeNet);
+    const stale = listed.find((cycle) => cycle.nodes.join(">") !== first.nodes.join(">"));
+    assert.ok(stale);
+    assert.throws(() => appendClearing(applied.history, stale!, { nonce: randomBytes(16), appliedAt: 2 }));
+    let cursor = history;
+    for (let i = 0; i < 5; i++) {
+      const next = findCycles(cursor)[0];
+      if (!next) break;
+      const step = appendClearing(cursor, next, { nonce: randomBytes(16), appliedAt: 10 + i });
+      for (const row of clearingDeltas(stateOf(cursor), step.state)) {
+        assert.ok(row.after >= 0 && row.after < row.before);
+      }
+      cursor = step.history;
+    }
+    assert.equal(nets(cursor), beforeNet);
+    for (const rem of stateOf(cursor).remaining.values()) assert.ok(rem >= 0);
   });
 
   it("expands one finalized act into an act event and an M2 event", () => {

@@ -17,6 +17,7 @@ import {
   type Act,
   type ClearingAssertion,
   type ClearingCycle,
+  type ClearingResult,
   type HashHex,
   type History,
   type HistoryEvent,
@@ -151,6 +152,28 @@ export function findCycles(history: History, maxLen = MAX_CYCLE_LEN): ClearingCy
 
 export function stateOf(history: History): State {
   return deriveState(history);
+}
+
+/** How one clearing changed act remainders. Empty when nothing was reduced. */
+export function clearingDeltas(before: State, after: State): ClearingResult["applied"] {
+  const hashes = new Set<HashHex>([...before.remaining.keys(), ...after.remaining.keys()]);
+  const out: ClearingResult["applied"] = [];
+  for (const hashHex of [...hashes].sort()) {
+    const prev = before.remaining.get(hashHex) ?? 0;
+    const next = after.remaining.get(hashHex) ?? 0;
+    if (prev === next) continue;
+    const act = after.acts.get(hashHex) ?? before.acts.get(hashHex);
+    if (!act) continue;
+    out.push({
+      hashHex,
+      from: bytesToHex(act.from),
+      to: bytesToHex(act.to),
+      before: prev,
+      after: next,
+      delta: prev - next,
+    });
+  }
+  return out;
 }
 
 export function historyFromActs(acts: Act[]): History {

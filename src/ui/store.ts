@@ -5,7 +5,7 @@ import { deriveKeypair, fingerprintOf, parsePublicKey, publicKeyHex } from "@/cr
 import { createSignedM1, describeAct, signM2, verifyAct } from "@/protocol/act";
 import { stateToEntries } from "@/protocol/bridge";
 import { applyCycle, findCycles } from "@/protocol/clearing";
-import { appendClearing, appendM2, findCycles as findCyclesHistory, historyFromActs } from "@/protocol/history";
+import { appendClearing, appendM2, clearingDeltas, findCycles as findCyclesHistory, historyFromActs, stateOf } from "@/protocol/history";
 import { counterparties } from "@/protocol/graph";
 import { decodeManualFallback } from "@/protocol/qr-messages";
 import { hashActBody } from "@/protocol/serialization";
@@ -334,6 +334,7 @@ export const useApp = create<AppState>((set, get) => ({
       let h = history;
 
       if (cycle) {
+        const before = stateOf(h);
         const r = appendClearing(h, cycle, authorOpts);
         h = r.history;
         results.push({
@@ -341,13 +342,14 @@ export const useApp = create<AppState>((set, get) => ({
           residual: cycle.residual,
           authorHex: identity?.publicKeyHex,
           signed: Boolean(identity),
-          applied: [],
+          applied: clearingDeltas(before, r.state),
         });
       } else {
         for (let i = 0; i < 100; i++) {
           const found = findCyclesHistory(h);
           const next = found[0];
           if (!next) break;
+          const before = stateOf(h);
           const r = appendClearing(h, next, authorOpts);
           h = r.history;
           results.push({
@@ -355,7 +357,7 @@ export const useApp = create<AppState>((set, get) => ({
             residual: next.residual,
             authorHex: identity?.publicKeyHex,
             signed: Boolean(identity),
-            applied: [],
+            applied: clearingDeltas(before, r.state),
           });
         }
       }
