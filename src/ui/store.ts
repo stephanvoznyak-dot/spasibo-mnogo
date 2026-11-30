@@ -5,7 +5,7 @@ import { deriveKeypair, fingerprintOf, parsePublicKey, publicKeyHex } from "@/cr
 import { createSignedM1, describeAct, signM2, verifyAct } from "@/protocol/act";
 import { stateToEntries } from "@/protocol/bridge";
 import { applyCycle, findCycles } from "@/protocol/clearing";
-import { appendClearing, appendM2, clearingDeltas, findCycles as findCyclesHistory, historyFromActs, stateOf } from "@/protocol/history";
+import { appendClearing, appendM2, clearingDeltas, findCycles as findCyclesHistory, historyFromActs, planFinalRecord, stateOf } from "@/protocol/history";
 import { counterparties } from "@/protocol/graph";
 import { decodeManualFallback } from "@/protocol/qr-messages";
 import { hashActBody } from "@/protocol/serialization";
@@ -31,6 +31,7 @@ import {
 } from "@/storage/db";
 import {
   appendHistoryEvent,
+  appendHistoryEvents,
   exportHistoryJson,
   importHistoryJson,
   loadState,
@@ -242,10 +243,11 @@ export const useApp = create<AppState>((set, get) => ({
     });
     const entry: LedgerEntry = { act, status: "pending_m2", remainingAmount: 0, addedAt: Date.now() };
     await persistM1(entry);
+    const history = [...get().history, { kind: "act" as const, wire: act }];
+    set({ entries: [...get().entries, entry], history });
     const contacts = upsertContactList(get().contacts, act);
     await saveContacts(contacts);
-    const history = [...get().history, { kind: "act" as const, wire: act }];
-    set({ entries: [...get().entries, entry], contacts, history });
+    set({ contacts });
     return act;
   },
 
@@ -257,18 +259,12 @@ export const useApp = create<AppState>((set, get) => ({
     verifyAct(act);
     if (type === "act-proposal") return { kind: "proposal", act };
     if (type === "act-final" && act.sigM2) {
-      const hashHex = bytesToHex(act.hash);
-      let history = get().history;
-      if (!history.some((e) => e.kind === "act" && bytesToHex(hashActBody(e.wire)) === hashHex)) {
-        await appendHistoryEvent({ kind: "act", wire: { ...act, sigM2: null } });
-        history = [...history, { kind: "act", wire: { ...act, sigM2: null } }];
-      }
-      const m2 = appendM2(history, act.hash, act.sigM2);
-      if (m2.added) await appendHistoryEvent({ kind: "m2", assertion: m2.assertion });
+      const plan = planFinalRecord(get().history, act);
+      if (plan.events.length) await appendHistoryEvents(plan.events);
       if (DUAL_WRITE_LEGACY) await putAct(entryFromAct(act));
       const contacts = upsertContactList(get().contacts, act);
       await saveContacts(contacts);
-      set({ entries: stateToEntries(m2.state), contacts, history: m2.history });
+      set({ entries: stateToEntries(plan.state), contacts, history: plan.history });
       swarm?.announce(act);
       return { kind: "final", act };
     }
@@ -279,18 +275,12 @@ export const useApp = create<AppState>((set, get) => ({
     const identity = get().identity;
     if (!identity?.secretKey) throw new Error(identity?.locked ? "Сессия заблокирована PIN" : "Нет личности");
     const signed = signM2(act, identity.secretKey, identity.publicKey);
-    let history = get().history;
-    const hashHex = bytesToHex(signed.hash);
-    if (!history.some((e) => e.kind === "act" && bytesToHex(hashActBody(e.wire)) === hashHex)) {
-      await appendHistoryEvent({ kind: "act", wire: { ...signed, sigM2: null } });
-      history = [...history, { kind: "act", wire: { ...signed, sigM2: null } }];
-    }
-    const m2 = appendM2(history, signed.hash, signed.sigM2!);
-    if (m2.added) await appendHistoryEvent({ kind: "m2", assertion: m2.assertion });
+    const plan = planFinalRecord(get().history, signed);
+    if (plan.events.length) await appendHistoryEvents(plan.events);
     if (DUAL_WRITE_LEGACY) await putAct(entryFromAct(signed));
     const contacts = upsertContactList(get().contacts, signed);
     await saveContacts(contacts);
-    set({ entries: stateToEntries(m2.state), contacts, history: m2.history });
+    set({ entries: stateToEntries(plan.state), contacts, history: plan.history });
     swarm?.announce(signed);
     if (get().settings.autoClear) await get().runClearing();
     return signed;

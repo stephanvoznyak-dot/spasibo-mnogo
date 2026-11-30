@@ -82,6 +82,33 @@ export function appendM2(
   return { history: next, state: deriveState(next), added: true, assertion };
 }
 
+/**
+ * Decide the act+M2 pair in memory. Throws before any storage write
+ * when the signature or the act is invalid.
+ */
+export function planFinalRecord(
+  history: History,
+  act: Act,
+): { history: History; events: HistoryEvent[]; state: State } {
+  if (!(act.sigM2 instanceof Uint8Array) || act.sigM2.length !== 64) {
+    throw new ProtocolError("m2: нет подписи", "M2");
+  }
+  let cursor = history;
+  const events: HistoryEvent[] = [];
+  const hashHex = bytesToHex(act.hash);
+  if (!historyActHashes(history).has(hashHex)) {
+    const step = appendAct(cursor, { ...act, sigM2: null });
+    if (step.added) {
+      const wire = step.history[step.history.length - 1];
+      if (wire?.kind === "act") events.push(wire);
+      cursor = step.history;
+    }
+  }
+  const m2 = appendM2(cursor, act.hash, act.sigM2);
+  if (m2.added) events.push({ kind: "m2", assertion: m2.assertion });
+  return { history: m2.history, events, state: m2.state };
+}
+
 /** Accept one event only if deriveState stays valid. Does not mutate `history`. */
 export function acceptEvent(history: History, ev: HistoryEvent): { history: History; added: boolean } {
   if (ev.kind === "act") {

@@ -280,6 +280,67 @@ export async function appendHistoryEvent(ev: HistoryEvent): Promise<{ seq: numbe
   }
 }
 
+/** Write several already-validated events in one transaction. A rejection writes nothing. */
+export async function appendHistoryEvents(events: HistoryEvent[]): Promise<{ added: number }> {
+  if (events.length === 0) return { added: 0 };
+  const db = await openDb();
+  try {
+    const tx = db.transaction(["history", "meta"], "readwrite");
+    const store = tx.objectStore("history");
+    const rows = await reqToPromise(store.getAll() as IDBRequest<StoredHistoryEvent[]>);
+    const current = (rows ?? []).slice().sort((a, b) => a.seq - b.seq);
+    let parsed: History = [];
+    const errors: string[] = [];
+    for (const row of current) {
+      try {
+        parsed.push(eventFromStored(row));
+      } catch (err) {
+        errors.push(err instanceof Error ? err.message : String(err));
+      }
+    }
+    if (errors.length) {
+      try {
+        tx.abort();
+      } catch {
+        /* already finishing */
+      }
+      throw new ProtocolError(
+        `Журнал повреждён (${errors.length}): ${errors[0]}. Запись остановлена, данные не изменены.`,
+        "HISTORY_CORRUPT",
+      );
+    }
+
+    let seq = current.reduce((max, row) => Math.max(max, row.seq), -1) + 1;
+    let added = 0;
+    try {
+      for (const ev of events) {
+        const accepted = acceptEvent(parsed, ev);
+        if (!accepted.added) continue;
+        const fresh = accepted.history.slice(parsed.length);
+        for (const event of fresh) {
+          store.put(eventToStored(event, seq));
+          seq += 1;
+          added += 1;
+        }
+        parsed = accepted.history;
+      }
+    } catch (err) {
+      try {
+        tx.abort();
+      } catch {
+        /* already finishing */
+      }
+      throw err;
+    }
+
+    tx.objectStore("meta").put({ length: seq, updatedAt: Date.now() }, "history");
+    await txDone(tx);
+    return { added };
+  } finally {
+    db.close();
+  }
+}
+
 export async function migrateLegacyActsToHistory(): Promise<{ migrated: boolean; actCount: number }> {
   const existing = await loadHistory();
   if (existing.length > 0) {

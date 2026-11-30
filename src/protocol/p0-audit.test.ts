@@ -7,7 +7,7 @@ import { sign } from "../crypto/signature.ts";
 import { exportHistoryJson, importHistoryJson } from "../storage/history-db.ts";
 import { createSignedM1, signM2, verifyAct } from "./act.ts";
 import { deriveState } from "./derive.ts";
-import { appendAct, appendClearing, appendM2, acceptEvent, clearingDeltas, findCycles, historyFromActs, stateOf } from "./history.ts";
+import { appendAct, appendClearing, appendM2, acceptEvent, clearingDeltas, findCycles, historyFromActs, planFinalRecord, stateOf } from "./history.ts";
 import { decodeQrMessage, encodeQrMessage } from "./qr-messages.ts";
 import { hashActBody } from "./serialization.ts";
 import { ProtocolError, type Act, type History } from "./types.ts";
@@ -64,6 +64,36 @@ describe("P0 protocol audit", () => {
     assert.ok(bytesEqual(checked.hash, hashActBody(act)));
     assert.equal(swapped.hash[0], 0);
     assert.ok(bytesEqual(act.hash, originalHash));
+  });
+
+  it("plans the act and M2 together, and a bad signature adds no events", () => {
+    const a = agent();
+    const b = agent();
+    const c = agent();
+    const act = finalAct(a, b, 4);
+    const plan = planFinalRecord([], act);
+    assert.deepEqual(
+      plan.events.map((event) => event.kind),
+      ["act", "m2"],
+    );
+    const again = planFinalRecord(plan.history, act);
+    assert.equal(again.events.length, 0);
+    const pending = createSignedM1({
+      fromSecret: a.secretKey,
+      fromPublic: a.publicKey,
+      to: b.publicKey,
+      amount: 3,
+    });
+    const staged = appendAct([], pending).history;
+    const signed = signM2(pending, b.secretKey, b.publicKey);
+    const second = planFinalRecord(staged, signed);
+    assert.deepEqual(
+      second.events.map((event) => event.kind),
+      ["m2"],
+    );
+    const bad = { ...act, sigM2: sign(hashActBody(act), c.secretKey) };
+    assert.throws(() => planFinalRecord([], bad));
+    assert.equal(plan.events.length, 2);
   });
 
   it("rejects M2 from the wrong key and a second conflicting signature", () => {
