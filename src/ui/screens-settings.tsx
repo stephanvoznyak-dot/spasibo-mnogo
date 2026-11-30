@@ -233,7 +233,7 @@ export function SettingsScreen() {
         <Button
           variant="destructive"
           onClick={() => {
-            if (window.confirm("Wipe all data?")) void wipe();
+            if (window.confirm(tr("wipeConfirm"))) void wipe();
           }}
         >
           {tr("wipe")}

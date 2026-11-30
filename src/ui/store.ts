@@ -5,10 +5,9 @@ import { deriveKeypair, fingerprintOf, parsePublicKey, publicKeyHex } from "@/cr
 import { createSignedM1, describeAct, signM2, verifyAct } from "@/protocol/act";
 import { stateToEntries } from "@/protocol/bridge";
 import { applyCycle, findCycles } from "@/protocol/clearing";
-import { appendClearing, appendM2, clearingDeltas, findCycles as findCyclesHistory, historyFromActs, planFinalRecord, stateOf } from "@/protocol/history";
+import { appendClearing, clearingDeltas, findCycles as findCyclesHistory, historyFromActs, planFinalRecord, stateOf } from "@/protocol/history";
 import { counterparties } from "@/protocol/graph";
 import { decodeManualFallback } from "@/protocol/qr-messages";
-import { hashActBody } from "@/protocol/serialization";
 import type { Act, ClearingCycle, ClearingResult, Contact, History, LedgerEntry } from "@/protocol/types";
 import {
   exportLedgerJson,
@@ -623,21 +622,14 @@ function attachSwarm(
     getAct: (hash) => get().entries.find((e) => bytesToHex(e.act.hash) === hash)?.act,
     onAct: (act) => {
       if (!act.sigM2) return;
-      const sigM2 = act.sigM2;
       void (async () => {
         try {
-          let history = get().history;
-          const hashHex = bytesToHex(act.hash);
-          if (!history.some((e) => e.kind === "act" && bytesToHex(hashActBody(e.wire)) === hashHex)) {
-            await appendHistoryEvent({ kind: "act", wire: { ...act, sigM2: null } });
-            history = [...history, { kind: "act", wire: { ...act, sigM2: null } }];
-          }
-          const m2 = appendM2(history, act.hash, sigM2);
-          if (m2.added) await appendHistoryEvent({ kind: "m2", assertion: m2.assertion });
+          const plan = planFinalRecord(get().history, act);
+          if (plan.events.length) await appendHistoryEvents(plan.events);
           if (DUAL_WRITE_LEGACY) await putAct(entryFromAct(act));
           const contacts = upsertContactList(get().contacts, act);
           await saveContacts(contacts);
-          set({ entries: stateToEntries(m2.state), contacts, history: m2.history });
+          set({ entries: stateToEntries(plan.state), contacts, history: plan.history });
         } catch (err: unknown) {
           set({ error: err instanceof Error ? err.message : "Ошибка записи журнала" });
         }

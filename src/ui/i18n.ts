@@ -33,6 +33,7 @@ const dict = {
     restoreHint: "Введите сид-фразу (12 или 24 слова)",
     restoreAction: "Восстановить",
     wipe: "Стереть данные",
+    wipeConfirm: "Стереть журнал, ключ и контакты на этом устройстве? Это нельзя отменить.",
     pinSection: "PIN-код",
     pinHint:
       "PIN только запирает сессию на этом устройстве (PBKDF2, минимум 4 символа). Это не защита от чужой страницы в том же браузере и не пароль от журнала.",
@@ -185,6 +186,7 @@ const dict = {
     restoreHint: "Enter seed phrase (12 or 24 words)",
     restoreAction: "Restore",
     wipe: "Wipe data",
+    wipeConfirm: "Erase the ledger, key, and contacts on this device? This cannot be undone.",
     pinSection: "PIN",
     pinHint:
       "PIN only locks the session on this device (PBKDF2, at least 4 characters). It is not protection against another page in the same browser, and it is not the ledger password.",
