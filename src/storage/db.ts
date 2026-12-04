@@ -8,7 +8,7 @@ import {
 import { verifyAct } from "@/protocol/act";
 import { clampRemaining } from "@/protocol/graph";
 import { decodeAct, encodeAct } from "@/protocol/serialization";
-import type { ActStatus, Contact, LedgerEntry } from "@/protocol/types";
+import type { Act, ActStatus, Contact, LedgerEntry } from "@/protocol/types";
 
 const DB_NAME = "normal-project";
 /** Keep in sync with history-db.ts */
@@ -113,6 +113,39 @@ export async function loadIdentity(): Promise<{
     if (!record || !key) return null;
     const mnemonic = utf8Decode(await decryptWithKey(key, record.mnemonicBlob));
     return { record, mnemonic };
+  } finally {
+    db.close();
+  }
+}
+
+export async function loadPublicIdentity(): Promise<StoredIdentity | null> {
+  const db = await openDb();
+  try {
+    const tx = db.transaction("identity", "readonly");
+    const record = await reqToPromise(
+      tx.objectStore("identity").get("current") as IDBRequest<StoredIdentity | undefined>,
+    );
+    await txDone(tx);
+    return record ?? null;
+  } finally {
+    db.close();
+  }
+}
+
+/** Drop the wrapping key and the wrapped mnemonic in one transaction. */
+export async function stripIdentitySecret(): Promise<void> {
+  const db = await openDb();
+  try {
+    const tx = db.transaction(["identity", "keys"], "readwrite");
+    const record = await reqToPromise(
+      tx.objectStore("identity").get("current") as IDBRequest<StoredIdentity | undefined>,
+    );
+    if (record) {
+      record.mnemonicBlob = { v: 1, alg: "AES-GCM", kdf: "wrap-key", ivHex: "", ctHex: "" };
+      tx.objectStore("identity").put(record, "current");
+    }
+    tx.objectStore("keys").delete("wrap");
+    await txDone(tx);
   } finally {
     db.close();
   }

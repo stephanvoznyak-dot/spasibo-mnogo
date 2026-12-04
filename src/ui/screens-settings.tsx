@@ -16,6 +16,7 @@ export function SettingsScreen() {
   const setScreen = useApp((s) => s.setScreen);
   const exportJson = useApp((s) => s.exportJson);
   const importJson = useApp((s) => s.importJson);
+  const revealSeed = useApp((s) => s.revealSeed);
   const wipe = useApp((s) => s.wipe);
   const identity = useApp((s) => s.identity);
   const setPin = useApp((s) => s.setPin);
@@ -27,6 +28,8 @@ export function SettingsScreen() {
   const [pin, setPinVal] = useState("");
   const [pin2, setPin2] = useState("");
   const [hasPin, setHasPin] = useState(false);
+  const [seedPin, setSeedPin] = useState("");
+  const [seedText, setSeedText] = useState("");
   const [backup, setBackup] = useState("");
   const [backupNote, setBackupNote] = useState("");
 
@@ -62,6 +65,15 @@ export function SettingsScreen() {
             >
               {tr("pinUnlock")}
             </Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                if (!window.confirm(tr("forgotPinConfirm"))) return;
+                void wipe();
+              }}
+            >
+              {tr("forgotPin")}
+            </Button>
           </div>
         ) : (
           <div className="mt-3 flex flex-col gap-2">
@@ -96,6 +108,7 @@ export function SettingsScreen() {
             >
               {tr("pinSet")}
             </Button>
+            <p className="text-xs text-muted">{tr("pinLoss")}</p>
             {hasPin && (
               <Button
                 variant="secondary"
@@ -219,17 +232,35 @@ export function SettingsScreen() {
         <Button
           variant="secondary"
           onClick={() => {
-            if (identity?.locked) {
-              setError("Сначала разблокируйте PIN");
+            if (identity?.locked && !seedPin) {
+              setError(tr("pinUnlock"));
               return;
             }
-            if (window.confirm(tr("dangerSeed"))) {
-              window.alert(identity?.mnemonic ?? "");
-            }
+            void revealSeed(seedPin)
+              .then((phrase) => {
+                setSeedText(phrase);
+                setSeedPin("");
+                window.setTimeout(() => setSeedText(""), 60_000);
+              })
+              .catch((err: unknown) => setError(err instanceof Error ? err.message : "PIN"));
           }}
         >
           {tr("exportSeed")}
         </Button>
+        {seedText && (
+          <p className="font-mono text-sm break-all">
+            {seedText}
+            <span className="mt-1 block text-xs text-muted">{tr("seedHide")}</span>
+          </p>
+        )}
+        {(hasPin || identity?.locked) && (
+          <Input
+            type="password"
+            placeholder={tr("pinUnlock")}
+            value={seedPin}
+            onChange={(e) => setSeedPin(e.target.value)}
+          />
+        )}
         <Button
           variant="destructive"
           onClick={() => {

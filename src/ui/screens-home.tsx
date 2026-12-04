@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Camera, Check, Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { APP_VERSION } from "@/version";
@@ -15,9 +15,15 @@ export function HomeScreen() {
   const swarmEvent = useApp((s) => s.swarmEvent);
   const rows = counterparties(entries, identity.publicKeyHex);
   const nameOf = usePartyName();
+  const pinConfigured = useApp((s) => s.pinConfigured);
+  const [guarded, setGuarded] = useState<boolean | null>(null);
   const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    void pinConfigured().then(setGuarded).catch(() => setGuarded(null));
+  }, [pinConfigured, identity.locked]);
   return (
     <div className="flex flex-col gap-4">
+      {guarded === false && <p className="text-sm text-muted">{tr("pinBanner")}</p>}
       <Panel>
         <div className="flex items-start justify-between gap-3">
           <div>

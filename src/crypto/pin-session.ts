@@ -7,8 +7,14 @@ import { decryptWithPassword, encryptWithPassword, type EncryptedBlob } from "./
 
 export const PIN_META_KEY = "pinBlob";
 
+/** 4-digit PINs are rejected: 10^4 guesses against 210k PBKDF2 iterations is minutes. */
+export function assertPinStrength(pin: string): void {
+  if (/^\d{4}$/.test(pin)) throw new Error("PIN из 4 цифр запрещён");
+  if (pin.length < 6) throw new Error("PIN: минимум 6 символов");
+}
+
 export async function sealMnemonicWithPin(pin: string, mnemonic: string): Promise<EncryptedBlob> {
-  if (pin.length < 4) throw new Error("PIN: минимум 4 символа");
+  assertPinStrength(pin);
   return encryptWithPassword(pin, utf8Encode(mnemonic));
 }
 

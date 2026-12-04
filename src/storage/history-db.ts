@@ -281,7 +281,10 @@ export async function appendHistoryEvent(ev: HistoryEvent): Promise<{ seq: numbe
 }
 
 /** Write several already-validated events in one transaction. A rejection writes nothing. */
-export async function appendHistoryEvents(events: HistoryEvent[]): Promise<{ added: number }> {
+export async function appendHistoryEvents(
+  events: HistoryEvent[],
+  mode: "local" | "strict" = "local",
+): Promise<{ added: number }> {
   if (events.length === 0) return { added: 0 };
   const db = await openDb();
   try {
@@ -314,7 +317,7 @@ export async function appendHistoryEvents(events: HistoryEvent[]): Promise<{ add
     let added = 0;
     try {
       for (const ev of events) {
-        const accepted = acceptEvent(parsed, ev);
+        const accepted = acceptEvent(parsed, ev, mode);
         if (!accepted.added) continue;
         const fresh = accepted.history.slice(parsed.length);
         for (const event of fresh) {
@@ -436,8 +439,15 @@ export function importHistoryJson(json: string): History {
     throw new ProtocolError("Неизвестный формат экспорта (ожидается history v2)", "IMPORT");
   }
   let history: History = [];
-  for (const row of data.events) {
-    history = acceptEvent(history, eventFromImportRow(row)).history;
+  for (let i = 0; i < data.events.length; i++) {
+    const row = data.events[i]!;
+    try {
+      history = acceptEvent(history, eventFromImportRow(row), "strict").history;
+    } catch (err) {
+      const code = err instanceof ProtocolError ? err.code : "IMPORT";
+      const msg = err instanceof Error ? err.message : "импорт";
+      throw new ProtocolError(`Импорт остановлен на событии ${i + 1}: ${msg}`, code);
+    }
   }
   return history;
 }

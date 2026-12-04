@@ -4,6 +4,7 @@ import { createMnemonic } from "../crypto/bip39.ts";
 import { bytesEqual, bytesToHex, randomBytes } from "../crypto/bytes.ts";
 import { deriveKeypair } from "../crypto/keys.ts";
 import { sign } from "../crypto/signature.ts";
+import { assertPinStrength } from "../crypto/pin-session.ts";
 import { exportHistoryJson, importHistoryJson } from "../storage/history-db.ts";
 import { createSignedM1, signM2, verifyAct } from "./act.ts";
 import { deriveState } from "./derive.ts";
@@ -367,5 +368,60 @@ describe("P0 protocol audit", () => {
     const row = parsed.events.find((e) => e.kind === "act");
     row!.wireHex = "00".repeat(8);
     assert.throws(() => importHistoryJson(JSON.stringify(parsed)));
+  });
+
+  it("rejects a short PIN and a 4-digit PIN", () => {
+    assert.throws(() => assertPinStrength("1234"));
+    assert.throws(() => assertPinStrength("12345"));
+    assert.doesNotThrow(() => assertPinStrength("123456"));
+  });
+
+  it("imports a signed clearing and rejects a file that would forgive a debt", () => {
+    const a = agent();
+    const b = agent();
+    const c = agent();
+    const d = agent();
+    let history: History = [];
+    history = appendAct(history, finalAct(a, b, 10)).history;
+    history = appendAct(history, finalAct(b, c, 10)).history;
+    history = appendAct(history, finalAct(c, a, 10)).history;
+    const cycle = findCycles(history)[0]!;
+    const signed = appendClearing(history, cycle, {
+      nonce: randomBytes(16),
+      appliedAt: 50,
+      authorPublic: a.publicKey,
+      authorSecret: a.secretKey,
+    });
+    const back = importHistoryJson(exportHistoryJson(signed.history));
+    assert.equal(nets(back), nets(signed.history));
+
+    const withWriteDown = JSON.parse(exportHistoryJson(history)) as { events: Array<Record<string, unknown>> };
+    withWriteDown.events.push({ kind: "write_down", actHashHex: "aa", delta: 1, appliedAt: 1 });
+    assert.throws(
+      () => importHistoryJson(JSON.stringify(withWriteDown)),
+      (err: unknown) => err instanceof ProtocolError && err.code === "WRITE_DOWN_FORBIDDEN",
+    );
+
+    const unsigned = JSON.parse(exportHistoryJson(signed.history)) as {
+      events: Array<Record<string, unknown>>;
+    };
+    const row = unsigned.events.find((event) => event.kind === "clearing");
+    row!.authorHex = null;
+    row!.sigHex = null;
+    assert.throws(
+      () => importHistoryJson(JSON.stringify(unsigned)),
+      (err: unknown) => err instanceof ProtocolError && err.code === "CLEARING_SIG",
+    );
+
+    const outside = appendClearing(history, cycle, {
+      nonce: randomBytes(16),
+      appliedAt: 60,
+      authorPublic: d.publicKey,
+      authorSecret: d.secretKey,
+    });
+    assert.throws(
+      () => importHistoryJson(exportHistoryJson(outside.history)),
+      (err: unknown) => err instanceof ProtocolError && err.code === "CLEARING_SIG",
+    );
   });
 });

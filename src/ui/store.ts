@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { bytesToHex } from "@/crypto/bytes";
+import { bytesToHex, hexToBytes } from "@/crypto/bytes";
 import { createMnemonic, isValidMnemonic, normalizeMnemonic, type WordCount } from "@/crypto/bip39";
 import { deriveKeypair, fingerprintOf, parsePublicKey, publicKeyHex } from "@/crypto/keys";
 import { createSignedM1, describeAct, signM2, verifyAct } from "@/protocol/act";
@@ -16,17 +16,20 @@ import {
   loadActs,
   loadContacts,
   loadIdentity,
+  loadPublicIdentity,
   loadSettings,
   putAct,
   putActs,
   saveContacts,
   saveIdentity,
   saveSettings,
+  stripIdentitySecret,
   wipeUserData,
   loadMeta,
   saveMeta,
   deleteMeta,
   type AppSettings,
+  type StoredIdentity,
 } from "@/storage/db";
 import {
   appendHistoryEvent,
@@ -37,7 +40,7 @@ import {
   migrateLegacyActsToHistory,
   saveHistory,
 } from "@/storage/history-db";
-import { PIN_META_KEY, openMnemonicWithPin, sealMnemonicWithPin } from "@/crypto/pin-session";
+import { PIN_META_KEY, assertPinStrength, openMnemonicWithPin, sealMnemonicWithPin } from "@/crypto/pin-session";
 import type { EncryptedBlob } from "@/crypto/secret";
 import { entryFromAct, startSwarm, type SwarmHandle } from "@/swarm/sync";
 import { type Lang } from "./i18n";
@@ -117,6 +120,7 @@ interface AppState {
   unlockWithPin: (pin: string) => Promise<void>;
   lockSession: () => Promise<void>;
   pinConfigured: () => Promise<boolean>;
+  revealSeed: (pin: string) => Promise<string>;
 }
 
 /** Dual-write legacy acts store for swarm/export bridge. Prefer History. */
@@ -137,6 +141,49 @@ function identityFromMnemonic(mnemonic: string, wordCount: WordCount): Identity 
     mnemonic,
     wordCount,
   };
+}
+
+function identityLocked(record: StoredIdentity): Identity {
+  const publicKey = hexToBytes(record.publicKeyHex);
+  return {
+    publicKey,
+    secretKey: null,
+    publicKeyHex: record.publicKeyHex,
+    fingerprint: record.fingerprint,
+    mnemonic: "",
+    wordCount: record.wordCount,
+    locked: true,
+  };
+}
+
+const PIN_FAIL_KEY = "pinFails";
+const IDLE_MS = 2 * 60 * 1000;
+let idleTimer: number | null = null;
+let lockHooks = false;
+
+function armAutoLock(get: () => AppState) {
+  if (typeof window === "undefined") return;
+  const kick = () => {
+    if (idleTimer != null) window.clearTimeout(idleTimer);
+    idleTimer = window.setTimeout(() => {
+      const id = get().identity;
+      if (!id || id.locked) return;
+      void get().lockSession().catch(() => undefined);
+    }, IDLE_MS);
+  };
+  if (!lockHooks) {
+    lockHooks = true;
+    window.addEventListener("pointerdown", kick);
+    window.addEventListener("keydown", kick);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") {
+        const id = get().identity;
+        if (!id || id.locked) return;
+        void get().lockSession().catch(() => undefined);
+      }
+    });
+  }
+  kick();
 }
 
 function upsertContactList(contacts: Contact[], act: Act): Contact[] {
@@ -179,13 +226,22 @@ export const useApp = create<AppState>((set, get) => ({
     try {
       const settings = await loadSettings();
       applyTheme(settings.theme);
-      const loaded = await loadIdentity();
       const contacts = await loadContacts();
 
       await migrateLegacyActsToHistory();
       const { history, state } = await loadState();
       const entries = history.length > 0 ? stateToEntries(state) : await loadActs();
+      const pinBlob = await loadMeta<EncryptedBlob>(PIN_META_KEY);
+      const pub = await loadPublicIdentity();
 
+      if (pinBlob && pub) {
+        const identity = identityLocked(pub);
+        set({ ready: true, settings, entries, history, contacts, identity });
+        armAutoLock(get);
+        return;
+      }
+
+      const loaded = await loadIdentity();
       if (!loaded) {
         set({ ready: true, settings, entries, history, contacts, identity: null });
         return;
@@ -259,7 +315,7 @@ export const useApp = create<AppState>((set, get) => ({
     if (type === "act-proposal") return { kind: "proposal", act };
     if (type === "act-final" && act.sigM2) {
       const plan = planFinalRecord(get().history, act);
-      if (plan.events.length) await appendHistoryEvents(plan.events);
+      if (plan.events.length) await appendHistoryEvents(plan.events, "strict");
       if (DUAL_WRITE_LEGACY) await putAct(entryFromAct(act));
       const contacts = upsertContactList(get().contacts, act);
       await saveContacts(contacts);
@@ -566,10 +622,16 @@ export const useApp = create<AppState>((set, get) => ({
 
   setPin: async (pin) => {
     const identity = get().identity;
-    if (!identity?.mnemonic) throw new Error("Нет мнемоники для шифрования PIN");
-    if (pin.length < 4) throw new Error("PIN: минимум 4 символа");
-    const blob = await sealMnemonicWithPin(pin, identity.mnemonic);
+    const mnemonic = identity?.mnemonic ?? "";
+    if (!mnemonic) throw new Error("Сид-фраза уже скрыта. Задайте PIN до блокировки сессии.");
+    assertPinStrength(pin);
+    const blob = await sealMnemonicWithPin(pin, mnemonic);
+    const opened = await openMnemonicWithPin(pin, blob);
+    if (opened !== mnemonic) throw new Error("PIN не сохранился, старые данные не тронуты");
     await saveMeta(PIN_META_KEY, blob);
+    await stripIdentitySecret();
+    set({ identity: { ...identity!, mnemonic: "" } });
+    armAutoLock(get);
   },
 
   lockSession: async () => {
@@ -591,10 +653,38 @@ export const useApp = create<AppState>((set, get) => ({
   unlockWithPin: async (pin) => {
     const blob = await loadMeta<EncryptedBlob>(PIN_META_KEY);
     if (!blob) throw new Error("PIN не настроен");
-    const mnemonic = await openMnemonicWithPin(pin, blob);
+    const fail = await loadMeta<{ n: number; until: number }>(PIN_FAIL_KEY);
+    if (fail && fail.until > Date.now()) {
+      const sec = Math.ceil((fail.until - Date.now()) / 1000);
+      throw new Error(`Подождите ${sec} с`);
+    }
+    let mnemonic: string;
+    try {
+      mnemonic = await openMnemonicWithPin(pin, blob);
+    } catch {
+      const n = (fail?.n ?? 0) + 1;
+      const wait = Math.min(5 * 60 * 1000, 1000 * 2 ** (n - 1));
+      await saveMeta(PIN_FAIL_KEY, { n, until: Date.now() + wait });
+      throw new Error("PIN не подошёл");
+    }
+    await deleteMeta(PIN_FAIL_KEY);
     const wordCount = (mnemonic.split(" ").length === 24 ? 24 : 12) as WordCount;
     const identity = identityFromMnemonic(mnemonic, wordCount);
+    identity.mnemonic = "";
     set({ identity: { ...identity, locked: false } });
+    await stripIdentitySecret();
+    attachSwarm(identity, get, set);
+    armAutoLock(get);
+  },
+
+  revealSeed: async (pin) => {
+    const blob = await loadMeta<EncryptedBlob>(PIN_META_KEY);
+    if (!blob) {
+      const mnemonic = get().identity?.mnemonic ?? "";
+      if (!mnemonic) throw new Error("Нет сид-фразы");
+      return mnemonic;
+    }
+    return openMnemonicWithPin(pin, blob);
   },
 
 }));
@@ -622,10 +712,12 @@ function attachSwarm(
     getAct: (hash) => get().entries.find((e) => bytesToHex(e.act.hash) === hash)?.act,
     onAct: (act) => {
       if (!act.sigM2) return;
+      const current = get().identity;
+      if (!current || current.locked || !current.secretKey) return;
       void (async () => {
         try {
           const plan = planFinalRecord(get().history, act);
-          if (plan.events.length) await appendHistoryEvents(plan.events);
+          if (plan.events.length) await appendHistoryEvents(plan.events, "strict");
           if (DUAL_WRITE_LEGACY) await putAct(entryFromAct(act));
           const contacts = upsertContactList(get().contacts, act);
           await saveContacts(contacts);

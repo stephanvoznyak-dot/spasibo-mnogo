@@ -16,9 +16,9 @@ keytool -genkeypair -v -keystore spasibo-release.jks -alias spasibo \
 android {
   signingConfigs {
     release {
-      storeFile file(System.getenv("SPASIBO_KEYSTORE") ?: "../spasibo-release.jks")
+      storeFile file(System.getenv("SPASIBO_KEYSTORE"))
       storePassword System.getenv("SPASIBO_STORE_PASS")
-      keyAlias "spasibo"
+      keyAlias System.getenv("SPASIBO_KEY_ALIAS") ?: "spasibo"
       keyPassword System.getenv("SPASIBO_KEY_PASS")
     }
   }
@@ -35,7 +35,9 @@ android {
   }
 }
 ```
-`versionName` = `APP_VERSION` из `src/version.ts` (**1.3.26**), `versionCode` увеличивать на 1 при каждом релизе (сейчас 27).
+`versionName` = `APP_VERSION` из `src/version.ts` (**1.3.27**), `versionCode` увеличивать на 1 при каждом релизе (сейчас 28).
+
+Без `SPASIBO_KEYSTORE`, `SPASIBO_STORE_PASS` и `SPASIBO_KEY_PASS` задача `assembleRelease` падает. Debug-ключ на release больше не подставляется. Ключ в этом репозитории не создавался.
 
 ## 3. Сборка
 ```

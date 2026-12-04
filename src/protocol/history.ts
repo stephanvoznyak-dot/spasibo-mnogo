@@ -4,6 +4,7 @@
 import { bytesEqual, bytesToHex } from "@/crypto/bytes";
 import { verify } from "@/crypto/signature";
 import { verifyAct } from "./act";
+import { verifyClearingAssertion } from "./clearing-sign";
 import {
   appendClearing as deriveAppendClearing,
   deriveState,
@@ -110,7 +111,25 @@ export function planFinalRecord(
 }
 
 /** Accept one event only if deriveState stays valid. Does not mutate `history`. */
-export function acceptEvent(history: History, ev: HistoryEvent): { history: History; added: boolean } {
+export function acceptEvent(
+  history: History,
+  ev: HistoryEvent,
+  mode: "local" | "strict" = "local",
+): { history: History; added: boolean } {
+  if (mode === "strict") {
+    if (ev.kind === "write_down") {
+      throw new ProtocolError("write_down запрещён во входящем журнале", "WRITE_DOWN_FORBIDDEN");
+    }
+    if (ev.kind === "clearing") {
+      if (!ev.assertion.author || !ev.assertion.sig) {
+        throw new ProtocolError("клиринг без подписи автора", "CLEARING_SIG");
+      }
+      verifyClearingAssertion(ev.assertion);
+      if (!ev.assertion.cycle.includes(bytesToHex(ev.assertion.author))) {
+        throw new ProtocolError("автор клиринга не входит в цикл", "CLEARING_SIG");
+      }
+    }
+  }
   if (ev.kind === "act") {
     const { hash } = verifyAct(ev.wire);
     const id = bytesToHex(hash);
