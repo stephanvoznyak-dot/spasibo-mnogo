@@ -5,8 +5,9 @@ import { bytesEqual, bytesToHex, randomBytes } from "../crypto/bytes.ts";
 import { deriveKeypair } from "../crypto/keys.ts";
 import { sign } from "../crypto/signature.ts";
 import { assertPinStrength } from "../crypto/pin-session.ts";
-import { exportHistoryJson, importHistoryJson } from "../storage/history-db.ts";
+import { exportHistoryJson, importHistoryJson, MAX_IMPORT_BYTES, MAX_IMPORT_EVENTS } from "../storage/history-db.ts";
 import { createSignedM1, signM2, verifyAct } from "./act.ts";
+import { encodeCanonical, decodeAct } from "./serialization.ts";
 import { deriveState } from "./derive.ts";
 import { appendAct, appendClearing, appendM2, acceptEvent, clearingDeltas, findCycles, historyFromActs, planFinalRecord, stateOf } from "./history.ts";
 import { decodeQrMessage, encodeQrMessage } from "./qr-messages.ts";
@@ -423,5 +424,95 @@ describe("P0 protocol audit", () => {
       () => importHistoryJson(exportHistoryJson(outside.history)),
       (err: unknown) => err instanceof ProtocolError && err.code === "CLEARING_SIG",
     );
+  });
+
+  it("requires 16-byte nonces for new acts and still decodes an 8-byte nonce", () => {
+    const a = agent();
+    const b = agent();
+    assert.throws(
+      () =>
+        createSignedM1({
+          fromSecret: a.secretKey,
+          fromPublic: a.publicKey,
+          to: b.publicKey,
+          amount: 2,
+          nonce: randomBytes(8),
+        }),
+      (err: unknown) => err instanceof ProtocolError && err.code === "DECODE",
+    );
+    const act = finalAct(a, b, 2);
+    const short = encodeCanonical([
+      act.version,
+      act.from,
+      act.to,
+      act.amount,
+      act.note,
+      act.timestamp,
+      randomBytes(8),
+      act.sigM1,
+      null,
+    ]);
+    assert.equal(decodeAct(short).nonce.length, 8);
+  });
+
+  it("rejects an imported act dated more than a day ahead and keeps a past act", () => {
+    const a = agent();
+    const b = agent();
+    const future = signM2(
+      createSignedM1({
+        fromSecret: a.secretKey,
+        fromPublic: a.publicKey,
+        to: b.publicKey,
+        amount: 4,
+        timestamp: Date.now() + 25 * 60 * 60 * 1000,
+      }),
+      b.secretKey,
+      b.publicKey,
+    );
+    assert.throws(
+      () => importHistoryJson(exportHistoryJson(appendAct([], future).history)),
+      (err: unknown) => err instanceof ProtocolError && err.code === "TIMESTAMP",
+    );
+    const past = signM2(
+      createSignedM1({
+        fromSecret: a.secretKey,
+        fromPublic: a.publicKey,
+        to: b.publicKey,
+        amount: 4,
+        timestamp: 1_700_000_000_000,
+      }),
+      b.secretKey,
+      b.publicKey,
+    );
+    const back = importHistoryJson(exportHistoryJson(appendAct([], past).history));
+    assert.equal(stateOf(back).remaining.get(bytesToHex(past.hash)), 4);
+  });
+
+  it("rejects an oversized import before it touches the journal", () => {
+    assert.throws(
+      () => importHistoryJson("x".repeat(MAX_IMPORT_BYTES + 1)),
+      (err: unknown) => err instanceof ProtocolError && err.code === "IMPORT",
+    );
+    const events = Array.from({ length: MAX_IMPORT_EVENTS + 1 }, () => ({}));
+    assert.throws(
+      () => importHistoryJson(JSON.stringify({ proto: "normal-project", format: "history", events })),
+      (err: unknown) => err instanceof ProtocolError && err.code === "IMPORT",
+    );
+  });
+
+  it("keeps a hundred max acts exact and refuses a net past the safe integer", () => {
+    const a = agent();
+    const b = agent();
+    const amount = 1_000_000_000_000;
+    const small: History = [];
+    for (let i = 0; i < 100; i++) small.push(...appendAct([], finalAct(a, b, amount)).history);
+    assert.equal(stateOf(small).net.get(bytesToHex(b.publicKey)), 100 * amount);
+    const many: History = [];
+    for (let i = 0; i < 10_000; i++) many.push(...appendAct([], finalAct(a, b, amount)).history);
+    assert.throws(
+      () => stateOf(many),
+      (err: unknown) => err instanceof ProtocolError && err.code === "OVERFLOW",
+    );
+    assert.equal(stateOf(small).net.get(bytesToHex(b.publicKey)), 100 * amount);
   });
 });

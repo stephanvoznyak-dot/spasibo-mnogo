@@ -32,6 +32,9 @@ export function createSignedM1(input: DraftInput): Act {
     timestamp: input.timestamp ?? Date.now(),
     nonce: input.nonce ?? randomBytes(16),
   };
+  if (body.nonce.length !== 16) {
+    throw new ProtocolError("Новый акт требует nonce ровно 16 байт", "DECODE");
+  }
   const hash = hashActBody(body);
   const sigM1 = sign(hash, input.fromSecret);
   return { ...body, hash, sigM1, sigM2: null };

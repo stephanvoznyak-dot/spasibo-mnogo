@@ -12,7 +12,7 @@ import {
   makeClearingAssertion,
   makeM2Assertion,
 } from "./derive";
-import { hashActBody } from "./serialization";
+import { assertTimestampIncoming, hashActBody } from "./serialization";
 import {
   ProtocolError,
   type Act,
@@ -129,6 +129,7 @@ export function acceptEvent(
         throw new ProtocolError("автор клиринга не входит в цикл", "CLEARING_SIG");
       }
     }
+    if (ev.kind === "act") assertTimestampIncoming(ev.wire.timestamp);
   }
   if (ev.kind === "act") {
     const { hash } = verifyAct(ev.wire);

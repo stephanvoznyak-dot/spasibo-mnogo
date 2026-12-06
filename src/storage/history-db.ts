@@ -425,7 +425,13 @@ export function exportHistoryJson(history: History): string {
   );
 }
 
+export const MAX_IMPORT_BYTES = 20 * 1024 * 1024;
+export const MAX_IMPORT_EVENTS = 50_000;
+
 export function importHistoryJson(json: string): History {
+  if (json.length > MAX_IMPORT_BYTES) {
+    throw new ProtocolError("Файл журнала больше 20 МБ", "IMPORT");
+  }
   let data: { proto?: string; format?: string; events?: Array<Record<string, unknown>> };
   try {
     data = JSON.parse(json) as { proto?: string; format?: string; events?: Array<Record<string, unknown>> };
@@ -437,6 +443,9 @@ export function importHistoryJson(json: string): History {
   }
   if (data.format !== "history" || !Array.isArray(data.events)) {
     throw new ProtocolError("Неизвестный формат экспорта (ожидается history v2)", "IMPORT");
+  }
+  if (data.events.length > MAX_IMPORT_EVENTS) {
+    throw new ProtocolError("В файле больше 50 000 событий", "IMPORT");
   }
   let history: History = [];
   for (let i = 0; i < data.events.length; i++) {

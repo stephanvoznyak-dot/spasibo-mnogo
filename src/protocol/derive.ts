@@ -37,12 +37,18 @@ function snapshotNet(net: Map<AgentId, number>): string {
 
 function addNet(net: Map<AgentId, number>, agent: AgentId, delta: number): void {
   const next = (net.get(agent) ?? 0) + delta;
+  if (!Number.isSafeInteger(next)) {
+    throw new ProtocolError("Сальдо не помещается в целое число", "OVERFLOW");
+  }
   if (next === 0) net.delete(agent);
   else net.set(agent, next);
 }
 
 function addEdge(edgeRemaining: Map<EdgeKey, number>, key: EdgeKey, delta: number): void {
   const next = (edgeRemaining.get(key) ?? 0) + delta;
+  if (!Number.isSafeInteger(next)) {
+    throw new ProtocolError("Остаток ребра не помещается в целое число", "OVERFLOW");
+  }
   if (next === 0) edgeRemaining.delete(key);
   else edgeRemaining.set(key, next);
 }

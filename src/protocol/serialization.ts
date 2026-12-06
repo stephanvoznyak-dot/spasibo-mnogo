@@ -10,6 +10,17 @@ const CANONICAL: EncodeOptions = {
 
 /** Upper bound aligned with PROTOCOL.md (§5.1). */
 export const MAX_AMOUNT = 1_000_000_000_000; // 10^12
+/** Incoming QR, swarm and strict import may not be more than a day ahead of this device. */
+export const MAX_FUTURE_MS = 24 * 60 * 60 * 1000;
+
+export function assertTimestampIncoming(timestamp: number, now = Date.now()): void {
+  if (typeof timestamp !== "number" || !Number.isFinite(timestamp) || timestamp < 0) {
+    throw new ProtocolError("Некорректная метка времени", "DECODE");
+  }
+  if (timestamp > now + MAX_FUTURE_MS) {
+    throw new ProtocolError("Метка времени больше чем на 24 часа в будущем", "TIMESTAMP");
+  }
+}
 
 /**
  * Strip C0 controls, DEL, and bidi/formatting controls (U+202A–202E, U+2066–2069).
