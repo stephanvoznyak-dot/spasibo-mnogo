@@ -4,7 +4,7 @@ import { sealMnemonicWithPin, openMnemonicWithPin } from "./pin-session.ts";
 
 describe("PIN session", () => {
   const mnemonic = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
-  const pin = "1234";
+  const pin = "123456";
 
   it("seals and opens mnemonic with PIN", async () => {
     const blob = await sealMnemonicWithPin(pin, mnemonic);
@@ -14,12 +14,13 @@ describe("PIN session", () => {
     assert.equal(recovered, mnemonic);
   });
 
-  it("rejects short PIN", async () => {
-    await assert.rejects(() => sealMnemonicWithPin("123", mnemonic), /\u043c\u0438\u043d\u0438\u043c\u0443\u043c 4/);
+  it("rejects a 4-digit PIN and a PIN shorter than 6", async () => {
+    await assert.rejects(() => sealMnemonicWithPin("1234", mnemonic), /4 цифр/);
+    await assert.rejects(() => sealMnemonicWithPin("12345", mnemonic), /минимум 6/);
   });
 
   it("fails to open with wrong PIN", async () => {
     const blob = await sealMnemonicWithPin(pin, mnemonic);
-    await assert.rejects(() => openMnemonicWithPin("wrong", blob));
+    await assert.rejects(() => openMnemonicWithPin("wrong-pin", blob));
   });
 });
