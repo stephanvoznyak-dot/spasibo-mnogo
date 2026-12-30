@@ -35,7 +35,7 @@ android {
   }
 }
 ```
-`versionName` = `APP_VERSION` из `src/version.ts` (**1.3.34**), `versionCode` увеличивать на 1 при каждом релизе (сейчас 35).
+`versionName` = `APP_VERSION` из `src/version.ts` (**1.3.35**), `versionCode` увеличивать на 1 при каждом релизе (сейчас 36).
 
 Без `SPASIBO_KEYSTORE`, `SPASIBO_STORE_PASS` и `SPASIBO_KEY_PASS` задача `assembleRelease` падает. Debug-ключ на release больше не подставляется. Ключ в этом репозитории не создавался.
 

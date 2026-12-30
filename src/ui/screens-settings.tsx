@@ -27,6 +27,7 @@ export function SettingsScreen() {
 
   const [pin, setPinVal] = useState("");
   const [pin2, setPin2] = useState("");
+  const [pinCurrent, setPinCurrent] = useState("");
   const [hasPin, setHasPin] = useState(false);
   const [seedPin, setSeedPin] = useState("");
   const [seedText, setSeedText] = useState("");
@@ -75,6 +76,58 @@ export function SettingsScreen() {
               {tr("forgotPin")}
             </Button>
           </div>
+        ) : hasPin ? (
+          <div className="mt-3 flex flex-col gap-2">
+            <Input
+              type="password"
+              inputMode="numeric"
+              placeholder={tr("pinCurrent")}
+              value={pinCurrent}
+              onChange={(e) => setPinCurrent(e.target.value)}
+            />
+            <Input
+              type="password"
+              inputMode="numeric"
+              placeholder={tr("pinSet")}
+              value={pin}
+              onChange={(e) => setPinVal(e.target.value)}
+            />
+            <Input
+              type="password"
+              inputMode="numeric"
+              placeholder={tr("pinConfirm")}
+              value={pin2}
+              onChange={(e) => setPin2(e.target.value)}
+            />
+            <Button
+              onClick={() => {
+                if (pin !== pin2) {
+                  setError(tr("pinMismatch"));
+                  return;
+                }
+                void setPin(pin, pinCurrent)
+                  .then(() => {
+                    setPinVal("");
+                    setPin2("");
+                    setPinCurrent("");
+                  })
+                  .catch((err: unknown) => setError(err instanceof Error ? err.message : "PIN"));
+              }}
+            >
+              {tr("pinChange")}
+            </Button>
+            <p className="text-xs text-muted">{tr("pinLoss")}</p>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                void lockSession().catch((err: unknown) =>
+                  setError(err instanceof Error ? err.message : "PIN"),
+                );
+              }}
+            >
+              {tr("pinLock")}
+            </Button>
+          </div>
         ) : (
           <div className="mt-3 flex flex-col gap-2">
             <Input
@@ -94,7 +147,7 @@ export function SettingsScreen() {
             <Button
               onClick={() => {
                 if (pin !== pin2) {
-                  setError("PIN не совпал");
+                  setError(tr("pinMismatch"));
                   return;
                 }
                 void setPin(pin)

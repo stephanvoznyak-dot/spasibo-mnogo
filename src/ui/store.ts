@@ -116,7 +116,7 @@ interface AppState {
   seedDemoTriangle: () => Promise<void>;
   fastLabIdentity: () => Promise<void>;
   setAutoClear: (on: boolean) => Promise<void>;
-  setPin: (pin: string) => Promise<void>;
+  setPin: (pin: string, currentPin?: string) => Promise<void>;
   unlockWithPin: (pin: string) => Promise<void>;
   lockSession: () => Promise<void>;
   pinConfigured: () => Promise<boolean>;
@@ -620,17 +620,29 @@ export const useApp = create<AppState>((set, get) => ({
     return blob != null;
   },
 
-  setPin: async (pin) => {
+  setPin: async (pin, currentPin) => {
     const identity = get().identity;
-    const mnemonic = identity?.mnemonic ?? "";
-    if (!mnemonic) throw new Error("Сид-фраза уже скрыта. Задайте PIN до блокировки сессии.");
+    if (!identity?.secretKey) {
+      throw new Error(identity?.locked ? "Сессия заблокирована PIN" : "Нет личности");
+    }
     assertPinStrength(pin);
-    const blob = await sealMnemonicWithPin(pin, mnemonic);
-    const opened = await openMnemonicWithPin(pin, blob);
+    const blob = await loadMeta<EncryptedBlob>(PIN_META_KEY);
+    let mnemonic = identity.mnemonic ?? "";
+    if (blob) {
+      if (!currentPin) throw new Error("Нужен текущий PIN");
+      try {
+        mnemonic = await openMnemonicWithPin(currentPin, blob);
+      } catch {
+        throw new Error("PIN не подошёл");
+      }
+    }
+    if (!mnemonic) throw new Error("Сид-фраза уже скрыта. Задайте PIN до блокировки сессии.");
+    const next = await sealMnemonicWithPin(pin, mnemonic);
+    const opened = await openMnemonicWithPin(pin, next);
     if (opened !== mnemonic) throw new Error("PIN не сохранился, старые данные не тронуты");
-    await saveMeta(PIN_META_KEY, blob);
+    await saveMeta(PIN_META_KEY, next);
     await stripIdentitySecret();
-    set({ identity: { ...identity!, mnemonic: "" } });
+    set({ identity: { ...identity, mnemonic: "" } });
     armAutoLock(get);
   },
 
