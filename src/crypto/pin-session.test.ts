@@ -19,6 +19,13 @@ describe("PIN session", () => {
     await assert.rejects(() => sealMnemonicWithPin("12345", mnemonic), /минимум 6/);
   });
 
+  it("replaces the sealed seed so the previous PIN no longer opens it", async () => {
+    const first = await sealMnemonicWithPin(pin, mnemonic);
+    const again = await sealMnemonicWithPin("654321", mnemonic);
+    assert.equal(await openMnemonicWithPin("654321", again), mnemonic);
+    await assert.rejects(() => openMnemonicWithPin(pin, again));
+    assert.equal(await openMnemonicWithPin(pin, first), mnemonic);
+  });
   it("fails to open with wrong PIN", async () => {
     const blob = await sealMnemonicWithPin(pin, mnemonic);
     await assert.rejects(() => openMnemonicWithPin("wrong-pin", blob));
